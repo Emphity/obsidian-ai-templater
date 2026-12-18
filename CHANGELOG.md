@@ -1,3 +1,7 @@
+# 1.0.35
+### New
+- Caps Lock warning in the unlock/set-password modal: "⚠ Caps Lock is on" shows under the focused password field while Caps Lock is active. The state is tracked from any keypress while the modal is open (no need to type first), and typed letters are checked against Shift as ground truth. Known Chromium/Linux limitation: browsers only expose the lock state through keyboard events and the Caps Lock key itself reports the pre-toggle state, so the plugin flips its tracked state on that key; if Caps Lock was already on before opening the modal, the warning appears on the first keypress.
+
 # 1.0.33
 ### New
 - Stronger API key encryption: keys are encrypted with a vault-specific random salt (`enc:v2`). Existing `enc:v1` keys are decrypted on the next successful unlock and re-encrypted automatically.

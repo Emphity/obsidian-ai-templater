@@ -27,11 +27,14 @@ export class PasswordModal extends Modal {
 	onOpen(): void {
 		this.contentEl.empty();
 		this.titleEl.setText(this.title);
+		this.startCapsLockTracking();
 
 		let password = "";
 		let confirm = "";
 
-		new Setting(this.contentEl).setName("Password").addText((text) => {
+		const passwordSetting = new Setting(this.contentEl).setName("Password");
+		passwordSetting.addText((text) => {
+			this.attachCapsLockWarning(text.inputEl, passwordSetting.settingEl);
 			text.inputEl.type = "password";
 			text.setPlaceholder("Password");
 			text.onChange((value) => {
@@ -49,24 +52,26 @@ export class PasswordModal extends Modal {
 		});
 
 		if (this.confirmMode) {
-			new Setting(this.contentEl)
-				.setName("Confirm password")
-				.addText((text) => {
-					text.inputEl.type = "password";
-					text.setPlaceholder("Repeat password");
-					text.onChange((value) => {
-						confirm = value;
-						if (this.errorEl) {
-							this.errorEl.setText("");
-						}
-					});
-					text.inputEl.addEventListener("keydown", (event) => {
-						if (event.key === "Enter") {
-							event.preventDefault();
-							void this.submit(password, confirm, () => this.close());
-						}
-					});
+			const confirmSetting = new Setting(this.contentEl).setName(
+				"Confirm password",
+			);
+			confirmSetting.addText((text) => {
+				this.attachCapsLockWarning(text.inputEl, confirmSetting.settingEl);
+				text.inputEl.type = "password";
+				text.setPlaceholder("Repeat password");
+				text.onChange((value) => {
+					confirm = value;
+					if (this.errorEl) {
+						this.errorEl.setText("");
+					}
 				});
+				text.inputEl.addEventListener("keydown", (event) => {
+					if (event.key === "Enter") {
+						event.preventDefault();
+						void this.submit(password, confirm, () => this.close());
+					}
+				});
+			});
 		}
 
 		this.errorEl = this.contentEl.createDiv({ cls: "ait-unlock-error" });
@@ -83,6 +88,90 @@ export class PasswordModal extends Modal {
 			.addButton((button) => {
 				button.setButtonText("Cancel").onClick(() => this.close());
 			});
+	}
+
+	// Caps Lock warning: browsers only expose the lock state on keyboard
+	// events, so it is tracked globally from the moment the modal opens.
+	// Chromium (notably on Linux) reports the pre-toggle state on the
+	// CapsLock key itself, so its keydown flips the tracked state instead
+	// of trusting the reported value; typed letters are also checked
+	// against the shift state as a ground-truth fallback.
+	private capsLockFields: Array<{
+		input: HTMLInputElement;
+		warning: HTMLElement;
+	}> = [];
+	private capsLockKnown = false;
+	private capsLockOn = false;
+	private lastShift = false;
+
+	private readonly trackCapsLock = (event: KeyboardEvent): void => {
+		this.lastShift = event.shiftKey;
+		if (event.key === "CapsLock") {
+			// lock keys do not auto-repeat: each keydown is one toggle
+			if (event.type === "keydown") {
+				this.capsLockOn = this.capsLockKnown
+					? !this.capsLockOn
+					: !(event.getModifierState?.("CapsLock") ?? false);
+				this.capsLockKnown = true;
+				this.updateCapsLockWarnings();
+			}
+			return;
+		}
+		if (typeof event.getModifierState !== "function") return;
+		this.capsLockOn = event.getModifierState("CapsLock");
+		this.capsLockKnown = true;
+		this.updateCapsLockWarnings();
+	};
+
+	private attachCapsLockWarning(
+		input: HTMLInputElement,
+		settingEl: HTMLElement,
+	): void {
+		const warning = createDiv({
+			cls: "ait-capslock-warning",
+			text: "⚠ Caps Lock is on",
+		});
+		warning.hide();
+		settingEl.insertAdjacentElement("afterend", warning);
+		this.capsLockFields.push({ input, warning });
+
+		input.addEventListener("focus", () => this.updateCapsLockWarnings());
+		input.addEventListener("blur", () => warning.hide());
+		// typed letters reveal the real state: an uppercase letter without
+		// shift (or lowercase with shift) means Caps Lock is on
+		input.addEventListener("input", (event) => {
+			const data = (event as InputEvent).data ?? "";
+			for (const ch of data) {
+				if (!/[a-zA-Z]/.test(ch)) continue;
+				const isUpper = ch === ch.toUpperCase();
+				this.capsLockKnown = true;
+				this.capsLockOn = isUpper !== this.lastShift;
+				this.updateCapsLockWarnings();
+			}
+		});
+	}
+
+	private updateCapsLockWarnings(): void {
+		for (const { input, warning } of this.capsLockFields) {
+			warning.toggle(
+				this.capsLockKnown &&
+					this.capsLockOn &&
+					document.activeElement === input,
+			);
+		}
+	}
+
+	private startCapsLockTracking(): void {
+		document.addEventListener("keydown", this.trackCapsLock, true);
+		document.addEventListener("keyup", this.trackCapsLock, true);
+	}
+
+	private stopCapsLockTracking(): void {
+		document.removeEventListener("keydown", this.trackCapsLock, true);
+		document.removeEventListener("keyup", this.trackCapsLock, true);
+		this.capsLockFields = [];
+		this.capsLockKnown = false;
+		this.capsLockOn = false;
 	}
 
 	private async submit(
@@ -105,6 +194,7 @@ export class PasswordModal extends Modal {
 	}
 
 	onClose(): void {
+		this.stopCapsLockTracking();
 		this.contentEl.empty();
 	}
 }
